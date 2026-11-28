@@ -1,0 +1,10 @@
+os
+time
+numpy
+fitz
+faiss
+streamlit
+dotenv
+google
+google.genai
+google.genai.errors
