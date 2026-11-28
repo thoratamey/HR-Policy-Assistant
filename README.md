@@ -164,4 +164,3 @@ Chunk size (`1000`) and overlap (`200`) are defaults in `extract_and_chunk_pdf()
 | "Not an HR Policy Document" | The validator did not detect policy content. Upload a handbook covering leave, attendance, benefits, etc. |
 | Model not found error | Update `GENERATION_MODELS` / `EMBEDDING_MODELS` to model names available to your API key. |
 | Answers are always refused | Lower the relevance threshold or increase top-k in Retrieval Settings. |
-our license here (e.g., MIT).
