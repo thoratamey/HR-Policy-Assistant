@@ -3,6 +3,7 @@ import time
 import numpy as np
 import fitz  # PyMuPDF
 import faiss
+import json
 import streamlit as st
 from dotenv import load_dotenv
 from google import genai
@@ -61,6 +62,22 @@ WARM_SAND_THEME = {
     "input_bg": "#FFFDF9",
 }
 
+HR_KEYWORDS = {
+    "policy", "policies", "hr", "human resources", "employee", "employees",
+    "leave", "sick leave", "casual leave", "earned leave", "maternity", "paternity",
+    "attendance", "working hours", "shift", "remote work", "hybrid", "work from home",
+    "notice period", "resignation", "termination", "probation", "onboarding",
+    "code of conduct", "harassment", "grievance", "disciplinary", "payroll",
+    "compensation", "salary", "stipend", "reimbursement", "benefits", "insurance",
+    "appraisal", "performance review", "holiday", "holidays",
+}
+
+NON_HR_SIGNALS = {
+    "recipe", "ingredients", "preheat", "tablespoon", "teaspoon",
+    "invoice", "bill to", "subtotal", "gstin", "purchase order",
+    "flight", "pnr", "boarding pass", "itinerary", "hotel check-in",
+    "def ", "import ", "SELECT ", "CREATE TABLE", "class ",
+}
 
 def apply_warm_sand_theme():
     """Apply full-page Warm Sand background, sidebar, input, chat, and component colors."""
@@ -197,6 +214,66 @@ def apply_warm_sand_theme():
         unsafe_allow_html=True,
     )
 
+def heuristic_hr_check(chunks: list[dict]) -> tuple[bool, int, int]:
+    """Quickly score extracted PDF text for HR policy vs. non-HR content."""
+    sample_text = "\n".join(c["text"] for c in chunks[:12]).lower()
+    hr_hits = sum(1 for kw in HR_KEYWORDS if kw in sample_text)
+    non_hr_hits = sum(1 for term in NON_HR_SIGNALS if term.lower() in sample_text)
+
+    if hr_hits >= 4 and non_hr_hits == 0:
+        return True, hr_hits, non_hr_hits
+    if non_hr_hits >= 3 and hr_hits < 3:
+        return False, hr_hits, non_hr_hits
+    return False, hr_hits, non_hr_hits
+
+
+def verify_hr_policy_document(client: genai.Client, chunks: list[dict]) -> tuple[bool, str]:
+    """Verify whether the uploaded document is an HR / employee policy document."""
+    is_clear_hr, hr_hits, non_hr_hits = heuristic_hr_check(chunks)
+    if is_clear_hr:
+        return True, f"Verified HR policy content ({hr_hits} policy indicators matched)."
+
+    if non_hr_hits >= 3 and hr_hits < 3:
+        return (
+            False,
+            "This file appears to be a non-HR document rather than a company HR policy handbook.",
+        )
+
+    excerpt = "\n\n---\n\n".join(
+        f"[Page {c['page']}]: {c['text'][:600]}" for c in chunks[:5]
+    )
+
+    prompt = (
+        "Determine if the following document excerpt is an HR or employee policy document "
+        "(such as leave rules, attendance, code of conduct, remote work, benefits, or notice period).\n"
+        "Respond ONLY with valid JSON in this exact format:\n"
+        '{"is_hr_policy": true, "reason": "short one-sentence explanation"}\n\n'
+        f"Excerpt:\n{excerpt}"
+    )
+
+    for model_name in GENERATION_MODELS:
+        try:
+            response = client.models.generate_content(
+                model=model_name,
+                contents=prompt,
+                config=types.GenerateContentConfig(
+                    temperature=0,
+                    response_mime_type="application/json",
+                ),
+            )
+            raw = (response.text or "").strip()
+            data = json.loads(raw)
+            is_hr = bool(data.get("is_hr_policy", False))
+            reason = str(data.get("reason") or "Unable to confirm HR policy content.").strip()
+            return is_hr, reason
+        except Exception:
+            continue
+
+    # Fallback if classifier call fails: require at least 2 HR keywords
+    if hr_hits >= 2:
+        return True, f"Matched {hr_hits} HR policy keywords."
+    return False, "Could not confirm that this document is an HR policy handbook."
+
 
 @st.cache_resource
 def get_gemini_client() -> genai.Client:
@@ -309,6 +386,24 @@ def build_vector_index(file_bytes: bytes):
     index = faiss.IndexFlatIP(dim)
     index.add(embeddings)
     return index, chunks
+
+@st.cache_resource(show_spinner=False)
+def validate_and_build_index(file_bytes: bytes):
+    """Extract text, verify it is an HR policy document, then build FAISS index."""
+    client = get_gemini_client()
+    chunks = extract_and_chunk_pdf(file_bytes)
+    if not chunks:
+        return None, [], False, "No readable text found in this PDF."
+
+    is_hr, reason = verify_hr_policy_document(client, chunks)
+    if not is_hr:
+        return None, [], False, reason
+
+    embeddings = embed_texts(client, [c["text"] for c in chunks])
+    dim = embeddings.shape[1]
+    index = faiss.IndexFlatIP(dim)
+    index.add(embeddings)
+    return index, chunks, True, reason
 
 
 def retrieve_chunks(
@@ -496,6 +591,30 @@ try:
         m1.metric("Pages", total_pages)
         m2.metric("Chunks", len(chunks))
         m3.metric("Chats", len([m for m in st.session_state.messages if m["role"] == "user"]))
+
+    if uploaded_file:
+            file_signature = f"{uploaded_file.name}_{uploaded_file.size}"
+            if st.session_state.active_file != file_signature:
+                st.session_state.active_file = file_signature
+                st.session_state.messages = []
+    
+            try:
+                with st.spinner("Checking document type and indexing..."):
+                    index, chunks, is_hr_doc, check_reason = validate_and_build_index(
+                        uploaded_file.getvalue()
+                    )
+            except ValueError as e:
+                index_error = str(e)
+            except APIError as e:
+                index_error = f"Gemini API temporarily unavailable or quota exceeded: {e}"
+        
+    if not is_hr_doc:
+        st.warning(
+                f"⚠️ **Not an HR Policy Document:** {check_reason}\n\n"
+                "Please upload a valid **Company HR / Employee Policy PDF** (covering topics like leave, "
+                "attendance, remote work, benefits, or code of conduct)."
+            )
+        st.stop()
 
     with topic_explorer_container:
         st.markdown("### Interactive Topic Explorer")
