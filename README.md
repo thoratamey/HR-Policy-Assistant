@@ -4,6 +4,7 @@ A Streamlit app that lets employees ask questions about a company HR policy PDF 
 
 ## Demo Video
 https://github.com/user-attachments/assets/0381a486-3c42-4657-9c7b-d2bc8a504d57
+
 <img width="1355" height="602" alt="image" src="https://github.com/user-attachments/assets/569b3946-6957-468b-b667-f915e94aa609" />
 
 
