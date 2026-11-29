@@ -2,6 +2,9 @@
 
 A Streamlit app that lets employees ask questions about a company HR policy PDF and get **grounded answers with page citations**. It uses Retrieval-Augmented Generation (RAG) with Google Gemini embeddings, a FAISS vector index, and strict guardrails so the assistant refuses to answer when the document doesn't contain the information.
 
+## Demo Video
+https://github.com/user-attachments/assets/0381a486-3c42-4657-9c7b-d2bc8a504d57
+
 ## Features
 
 - **PDF upload**: upload any text-based HR policy handbook from the sidebar.
